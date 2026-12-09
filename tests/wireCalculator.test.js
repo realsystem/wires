@@ -244,4 +244,33 @@ test('support link accepts only plain https URLs', () => {
   }
 });
 
+// Review fixes: warnings say why, inputs are sanitized
+test('voltage-drop-only failure gets a voltage-drop warning, not a capacity one', () => {
+  const r = calculateWireSpecification({ systemVoltage: 12, current: 100, wireLength: 100, voltageDropPercent: 3 });
+  assert.strictEqual(r.recommendation.meetsRequirements, false);
+  assert.match(r.recommendation.warning, /drops [\d.]+% over this run/);
+});
+
+test('ambient temperature beyond the wire rating gets a temperature warning', () => {
+  const r = calculateWireSpecification({ systemVoltage: 12, current: 5, wireLength: 10, ambientTemp: 200 });
+  assert.strictEqual(r.recommendation.meetsRequirements, false);
+  assert.match(r.recommendation.warning, /ambient temperature/i);
+});
+
+test('inputMode decides between amps and watts', () => {
+  const base = { systemVoltage: 12, wireLength: 10, current: 10, watts: 1200 };
+  assert.strictEqual(calculateWireSpecification({ ...base, inputMode: 'amps' }).input.current, 10);
+  assert.strictEqual(calculateWireSpecification({ ...base, inputMode: 'watts' }).input.current, 100);
+  assert.strictEqual(calculateWireSpecification({ systemVoltage: 12, wireLength: 10, watts: 120 }).input.current, 10);
+});
+
+test('non-finite and unsupported inputs are rejected or normalized', () => {
+  const ok = { systemVoltage: 12, current: 10, wireLength: 10 };
+  assert.throws(() => calculateWireSpecification({ ...ok, current: '1e999' }), /greater than zero/);
+  assert.throws(() => calculateWireSpecification({ ...ok, wireLength: Infinity }), /Wire length/);
+  assert.throws(() => calculateWireSpecification({ ...ok, ambientTemp: 'abc' }), /Ambient temperature/);
+  assert.strictEqual(calculateWireSpecification({ ...ok, tempRating: '' }).input.tempRating, 75);
+  assert.strictEqual(calculateWireSpecification({ ...ok, ambientTemp: '' }).input.ambientTemp, 77);
+});
+
 console.log('✓ All wire calculator tests passed!');

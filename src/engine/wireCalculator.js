@@ -150,21 +150,34 @@ export function recommendWireGauge(systemVoltage, current, wireLengthFeet, maxDr
     }
   }
 
-  // If no wire meets requirements, return largest size with warning
+  // If no wire meets requirements, return largest size with a warning that says why
   const gauge = '4/0';
   const voltageDrop = calculateVoltageDrop(current, wireLengthFeet, gauge, options);
+  const voltageDropPercent = (voltageDrop / systemVoltage) * 100;
   const ampacity = getAmpacity(gauge, options);
+  const capacityOk = ampacity > 0 &&
+    current <= ampacity * maxLoadRatio &&
+    findFuse(current, ampacity, options).recommended !== null;
+
+  let warning;
+  if (ampacity === 0) {
+    warning = 'The ambient temperature is above what this wire temperature rating allows. Choose a higher-rated wire or reduce the ambient temperature.';
+  } else if (capacityOk) {
+    warning = `Even the largest wire (4/0 AWG) drops ${voltageDropPercent.toFixed(1)}% over this run, above your ${maxDropPercent}% limit. Shorten the run, relocate the battery, allow a higher drop, or move to 24V.`;
+  } else {
+    warning = 'Load exceeds safe wiring capacity. Consider splitting circuit, relocating battery, or upgrading to 24V system.';
+  }
 
   return {
     gauge,
     voltageDrop,
-    voltageDropPercent: (voltageDrop / systemVoltage) * 100,
+    voltageDropPercent,
     ampacity,
     maxSafeCurrent: ampacity * maxLoadRatio,
     voltageAtLoad: systemVoltage - voltageDrop,
     powerLoss: voltageDrop * current,
     meetsRequirements: false,
-    warning: 'Load exceeds safe wiring capacity. Consider splitting circuit, relocating battery, or upgrading to 24V system.'
+    warning
   };
 }
 
@@ -344,21 +357,28 @@ export function calculateWireSpecification(input) {
   } = input;
 
   // Form fields (especially <select>) can arrive as strings
+  const blank = (v) => v === undefined || v === null || v === '';
   const systemVoltage = Number(input.systemVoltage);
-  const watts = input.watts ? Number(input.watts) : input.watts;
+  const watts = blank(input.watts) ? undefined : Number(input.watts);
   const inputCurrent = Number(input.current);
   const wireLength = Number(input.wireLength);
   const voltageDropPercent = Number(input.voltageDropPercent ?? 3);
-  const tempRating = Number(input.tempRating ?? 75);
-  const ambientTemp = Number(input.ambientTemp ?? 77);
+  const requestedRating = Number(input.tempRating ?? 75);
+  const tempRating = [60, 75, 90].includes(requestedRating) ? requestedRating : 75;
+  const ambientTemp = blank(input.ambientTemp) ? 77 : Number(input.ambientTemp);
 
-  // Determine current
-  const current = watts ? wattsToAmps(watts, systemVoltage) : inputCurrent;
+  // Use the field the form says is active; without inputMode, use watts only when no current was given
+  const useWatts = input.inputMode
+    ? input.inputMode === 'watts'
+    : !(inputCurrent > 0) && watts > 0;
+  const current = useWatts ? wattsToAmps(watts, systemVoltage) : inputCurrent;
 
-  if (!(systemVoltage > 0)) throw new Error('System voltage must be a positive number.');
-  if (!(current > 0)) throw new Error('Enter a current or power greater than zero.');
-  if (!(wireLength > 0)) throw new Error('Wire length must be greater than zero.');
-  if (!(voltageDropPercent > 0)) throw new Error('Acceptable voltage drop must be greater than zero.');
+  const positive = (n) => Number.isFinite(n) && n > 0;
+  if (!positive(systemVoltage)) throw new Error('System voltage must be a positive number.');
+  if (!positive(current)) throw new Error('Enter a current or power greater than zero.');
+  if (!positive(wireLength)) throw new Error('Wire length must be greater than zero.');
+  if (!positive(voltageDropPercent)) throw new Error('Acceptable voltage drop must be greater than zero.');
+  if (!Number.isFinite(ambientTemp)) throw new Error('Ambient temperature must be a number.');
 
   // Convert length to feet for calculations
   const wireLengthFeet = lengthUnit === 'm' ? convertLength(wireLength, 'm', 'ft') : wireLength;
